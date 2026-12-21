@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -88,11 +89,6 @@ public class SecurityConfiguration {
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
                                 "/api/bot/**",
-                                "/api/plugins",
-                                "/api/plugins/*",
-                                "/api/plugins/installed",
-                                "/api/plugins/installed/*",
-                                "/api/plugins/enabled",
                                 "/api/admin/challenge",
                                 "/api/admin/public-key",
                                 // WebSocket handshake authenticates the session cookie and strict origin
@@ -103,6 +99,15 @@ public class SecurityConfiguration {
                                 "/swagger-ui/**",
                                 "/swagger-ui.html"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/plugins",
+                                "/api/plugins/installed",
+                                "/api/plugins/installed/*",
+                                "/api/plugins/enabled",
+                                "/api/plugins/market",
+                                "/api/plugins/market/*"
+                        ).permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/plugins/market/*/download").permitAll()
 
                         // Admin check - requires Discord OAuth token
                         .requestMatchers("/api/admin/check").authenticated()

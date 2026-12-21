@@ -10,11 +10,18 @@
 package group.worldstandard.pudel.core.session;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
+import java.util.Optional;
 
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -23,6 +30,7 @@ class SessionCookieServiceTest {
     private final SessionCookieService service = new SessionCookieService(
             new ObjectMapper(),
             "pudel_session",
+            "",
             "unit-test-cookie-secret",
             "ignored/private.key",
             604800000L
@@ -46,5 +54,47 @@ class SessionCookieServiceTest {
 
         assertThrows(SessionCookieService.InvalidSessionCookieException.class,
                 () -> service.decrypt(tampered.toString()));
+    }
+
+    @Test
+    void readKeyIdReturnsEmptyOnInvalidOrExpiredCookie() {
+        MockHttpServletRequest badRequest = new MockHttpServletRequest();
+        badRequest.setCookies(new Cookie("pudel_session", "not-a-valid-cookie"));
+        assertEquals(Optional.empty(), service.readKeyId(badRequest));
+
+        String expired = service.encrypt("expired-key", Instant.now().minusSeconds(60));
+        MockHttpServletRequest expiredRequest = new MockHttpServletRequest();
+        expiredRequest.setCookies(new Cookie("pudel_session", expired));
+        assertEquals(Optional.empty(), service.readKeyId(expiredRequest));
+    }
+
+    @Test
+    void writeCookieOmitsDomainWhenBlankAndSetsLax() {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        service.writeCookie(response, "unit-key-id", Instant.now().plusSeconds(3600));
+
+        String header = response.getHeader(HttpHeaders.SET_COOKIE);
+        assertTrue(header != null && header.contains("SameSite=Lax"), header);
+        assertTrue(header.contains("HttpOnly"), header);
+        assertTrue(header.contains("Secure"), header);
+        assertFalse(header.contains("Domain="), header);
+    }
+
+    @Test
+    void writeCookieIncludesDomainWhenConfigured() {
+        SessionCookieService scoped = new SessionCookieService(
+                new ObjectMapper(),
+                "pudel_session",
+                "worldstandard.group",
+                "unit-test-cookie-secret",
+                "ignored/private.key",
+                604800000L
+        );
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        scoped.writeCookie(response, "unit-key-id", Instant.now().plusSeconds(3600));
+
+        String header = response.getHeader(HttpHeaders.SET_COOKIE);
+        assertTrue(header != null && header.contains("Domain=worldstandard.group"), header);
+        assertTrue(header.contains("SameSite=Lax"), header);
     }
 }

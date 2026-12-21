@@ -147,7 +147,9 @@ services:
       SESSION_NAME: ${SESSION_NAME:-pudel_session}
       SESSION_KEY: ${SESSION_KEY:-SOME_PASSPHRASE_SECRET}
       SESSION_KEYFILE: /app/keys/${SESSION_KEYFILE:-}
-      SESSION_DOMAIN: ${SESSION_DOMAIN:-localhost}
+      # Optional cookie domain. Defaults to localhost when unset; leave empty
+      # (SESSION_DOMAIN=) for a host-only cookie or set your root domain in prod.
+      SESSION_DOMAIN: ${SESSION_DOMAIN-localhost}
 
       # CORS
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost}
