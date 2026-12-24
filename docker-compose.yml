@@ -121,12 +121,14 @@ services:
 
       # Database SSL / mTLS
       # When POSTGRES_SSL=true, use POSTGRES_SSL_MODE=verify-full for mTLS.
-      # Client cert/key + CA live in the mounted /app/keys folder.
+      # Server CA (PEM) + client identity (password-protected PKCS#12) live in
+      # the mounted /app/keys folder. The password is read from the environment
+      # by PudelPgSSLFactory; it never reaches the JDBC URL or command line.
       POSTGRES_SSL: ${POSTGRES_SSL:-false}
       POSTGRES_SSL_MODE: ${POSTGRES_SSL_MODE:-disable}
       POSTGRES_SSL_CA_CERT: ${POSTGRES_SSL_CA_CERT:-}
-      POSTGRES_SSL_CLIENT_CERT: ${POSTGRES_SSL_CLIENT_CERT:-}
-      POSTGRES_SSL_CLIENT_KEY: ${POSTGRES_SSL_CLIENT_KEY:-}
+      POSTGRES_SSL_CLIENT_KEYSTORE: ${POSTGRES_SSL_CLIENT_KEYSTORE:-}
+      POSTGRES_SSL_CLIENT_KEYSTORE_PASSWORD: ${POSTGRES_SSL_CLIENT_KEYSTORE_PASSWORD:-}
 
       # Discord Bot
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN}
@@ -145,6 +147,9 @@ services:
       SESSION_NAME: ${SESSION_NAME:-pudel_session}
       SESSION_KEY: ${SESSION_KEY:-SOME_PASSPHRASE_SECRET}
       SESSION_KEYFILE: /app/keys/${SESSION_KEYFILE:-}
+      # Optional cookie domain. Defaults to localhost when unset; leave empty
+      # (SESSION_DOMAIN=) for a host-only cookie or set your root domain in prod.
+      SESSION_DOMAIN: ${SESSION_DOMAIN-localhost}
 
       # CORS
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost}
@@ -190,7 +195,7 @@ services:
       - ./plugins:/app/plugins:rw
       # RSA keys for JWT + Postgres SSL/mTLS material - read-only mount
       # Keys: keys/pv.key (private) and keys/pb.key (public)
-      # SSL:  keys/ca.crt, keys/client.crt, keys/client.pk8 (see keys/README.md)
+      # SSL:  keys/ca.crt, keys/client.p12 (see keys/README.md)
       - ./keys:/app/keys:ro
       - pudel_logs:/app/logs
     ports:

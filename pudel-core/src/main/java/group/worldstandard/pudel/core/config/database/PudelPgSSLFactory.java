@@ -14,169 +14,206 @@
  */
 package group.worldstandard.pudel.core.config.database;
 
-import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.security.KeyFactory;
+import java.nio.file.Path;
 import java.security.KeyStore;
-import java.security.PrivateKey;
 import java.security.SecureRandom;
+import java.security.UnrecoverableKeyException;
 import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
-import java.security.spec.PKCS8EncodedKeySpec;
-import java.util.Base64;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Self-contained PostgreSQL SSL socket factory, wired via the {@code sslfactory=}
- * JDBC URL parameter. It builds the TLS {@link SSLContext} from PEM material on
- * disk instead of relying on PgJDBC's built-in {@code PEMKeyManager}.
+ * JDBC URL parameter. It builds the TLS {@link SSLContext} from a password
+ * protected PKCS#12 client identity plus a PEM CA bundle, instead of relying on
+ * PgJDBC's built-in key managers.
  *
- * <p>Why this exists: PgJDBC's default PEM loader only understands <em>RSA</em>
- * client keys and additionally enforces a strict 0600 file-permission check.
- * By loading the CA / client cert / client key ourselves we support any key
- * algorithm the JVM understands (RSA, Ed25519, EC, ...) and remove the
- * permission constraint that previously forced a copy-to-0600 hack in the
- * container entrypoint.</p>
+ * <p>Why this exists: PgJDBC's own PKCS#12 key manager only reads the alias
+ * {@code user} and takes the store password from the {@code sslpassword}
+ * connection property, which would put the secret into the JDBC URL (and
+ * therefore into logs and the process command line). This factory accepts any
+ * single key entry, any key algorithm the JVM supports (RSA, EC, Ed25519, ...)
+ * and reads the password from the environment only.</p>
  *
- * <p>Activation: the JDBC URL sets {@code sslfactory=} to this class. The three
- * PEM paths (CA / client cert / client key) are supplied as JVM system
- * properties, written by the container entrypoint:
+ * <p>Activation: the container entrypoint sets {@code sslfactory=} to this
+ * class (together with {@code sslmode=verify-full} and
+ * {@code channelBinding=require}) and supplies the inputs:
  * <pre>
- *   -Dpudel.ssl.ca=/app/keys/rootCA.crt
- *   -Dpudel.ssl.cert=/app/keys/pudel.crt
- *   -Dpudel.ssl.key=/app/keys/pudel.key
+ *   -Dpudel.ssl.ca=/app/keys/ca.crt               (PEM CA bundle that signed the SERVER certificate)
+ *   -Dpudel.ssl.keystore=/app/keys/client.p12     (PKCS#12: client private key + certificate chain)
+ *   env POSTGRES_SSL_CLIENT_KEYSTORE_PASSWORD      (PKCS#12 password; never a system property)
  * </pre>
- * The client key may be PEM (PKCS#8 or PKCS#1) or raw PKCS#8 DER. PgJDBC
- * instantiates this class via its no-arg constructor and uses it as the
- * {@link SSLSocketFactory} for the connection.</p>
+ * Server trust comes exclusively from the CA bundle: the JVM default trust
+ * store is not consulted and certificates inside the PKCS#12 are not trusted
+ * for the server side. Hostname verification for {@code verify-full} is
+ * performed by PgJDBC after the handshake.</p>
+ *
+ * <p>PgJDBC instantiates this class through its no-arg constructor once per
+ * physical connection, so a rotated keystore is picked up by new pool
+ * connections without a restart.</p>
  */
 public class PudelPgSSLFactory extends SSLSocketFactory {
 
-    /** System property keys written by the entrypoint. */
-    private static final String SYS_CA = "pudel.ssl.ca";
-    private static final String SYS_CERT = "pudel.ssl.cert";
-    private static final String SYS_KEY = "pudel.ssl.key";
+    /** System property holding the PEM CA bundle path (server trust anchors). */
+    static final String SYS_CA = "pudel.ssl.ca";
+    /** System property holding the PKCS#12 client identity path. */
+    static final String SYS_KEYSTORE = "pudel.ssl.keystore";
+    /** Environment variable holding the PKCS#12 password. */
+    static final String ENV_KEYSTORE_PASSWORD = "POSTGRES_SSL_CLIENT_KEYSTORE_PASSWORD";
+
+    private static final String KEYSTORE_TYPE = "PKCS12";
 
     private final SSLSocketFactory delegate;
 
     /**
      * No-arg constructor required by PgJDBC's reflective instantiation of the
-     * {@code sslfactory=} class. Reads the PEM paths from system properties and
-     * builds the TLS context immediately.
+     * {@code sslfactory=} class. Reads the paths from system properties and the
+     * password from the environment, then builds the TLS context immediately so
+     * misconfiguration fails the connection attempt with a clear message.
      */
     public PudelPgSSLFactory() {
-        this.delegate = buildDelegate();
+        final String ca = trimToNull(System.getProperty(SYS_CA));
+        final String keystore = trimToNull(System.getProperty(SYS_KEYSTORE));
+        if (ca == null || keystore == null) {
+            throw new IllegalStateException("PudelPgSSLFactory requires system properties "
+                    + SYS_CA + " and " + SYS_KEYSTORE);
+        }
+        final String password = System.getenv(ENV_KEYSTORE_PASSWORD);
+        if (password == null || password.isEmpty()) {
+            throw new IllegalStateException("PudelPgSSLFactory requires environment variable "
+                    + ENV_KEYSTORE_PASSWORD + " (PKCS#12 password)");
+        }
+        final char[] secret = password.toCharArray();
+        try {
+            this.delegate = buildSslContext(Path.of(ca), Path.of(keystore), secret).getSocketFactory();
+        } finally {
+            Arrays.fill(secret, '\0');
+        }
     }
 
-    private static SSLSocketFactory buildDelegate() {
+    /**
+     * Builds the mutual-TLS context. The caller keeps ownership of
+     * {@code password} and should wipe it afterwards.
+     *
+     * @param caPath       PEM file with one or more CA certificates trusted for the server
+     * @param keystorePath PKCS#12 file holding exactly one private key entry and its chain
+     * @param password     PKCS#12 store and key password (must not be empty)
+     * @return an initialised TLS context
+     * @throws IllegalStateException when any input is missing, unreadable or invalid
+     */
+    static SSLContext buildSslContext(Path caPath, Path keystorePath, char[] password) {
+        if (password == null || password.length == 0) {
+            throw new IllegalStateException("PKCS#12 password must not be empty");
+        }
         try {
-            final String ca = System.getProperty(SYS_CA);
-            final String cert = System.getProperty(SYS_CERT);
-            final String key = System.getProperty(SYS_KEY);
-            if (ca == null || cert == null || key == null) {
-                throw new IllegalStateException("PudelPgSSLFactory requires system properties "
-                        + SYS_CA + ", " + SYS_CERT + ", " + SYS_KEY);
-            }
-            return buildSslContext(ca.trim(), cert.trim(), key.trim()).getSocketFactory();
+            final TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init(loadTrustStore(caPath));
+
+            final KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(loadClientIdentity(keystorePath, password), password);
+
+            final SSLContext ctx = SSLContext.getInstance("TLS");
+            ctx.init(kmf.getKeyManagers(), tmf.getTrustManagers(), new SecureRandom());
+            return ctx;
+        } catch (IllegalStateException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Failed to build Pudel SSL context: " + e.getMessage(), e);
         }
     }
 
-    private static SSLContext buildSslContext(String caPath, String clientCertPath, String clientKeyPath) throws Exception {
-        // Trust: Load all CA certificates (Root + Intermediates)
-        final Certificate[] caCerts = readCertificateChain(caPath);
-        final KeyStore trustStore = KeyStore.getInstance("PKCS12");
+    /** Loads every certificate of the PEM/DER CA bundle into an in-memory trust store. */
+    private static KeyStore loadTrustStore(Path caPath) throws Exception {
+        final Collection<? extends Certificate> caCerts;
+        try (InputStream in = Files.newInputStream(caPath)) {
+            caCerts = CertificateFactory.getInstance("X.509").generateCertificates(in);
+        } catch (IOException | CertificateException e) {
+            throw new IllegalStateException("Cannot read CA bundle " + caPath + ": " + e.getMessage(), e);
+        }
+        if (caCerts.isEmpty()) {
+            throw new IllegalStateException("CA bundle " + caPath + " contains no certificates");
+        }
+        final KeyStore trustStore = KeyStore.getInstance(KEYSTORE_TYPE);
         trustStore.load(null, null);
-
-        // Add each certificate in the CA chain with a unique alias
-        for (int i = 0; i < caCerts.length; i++) {
-            trustStore.setCertificateEntry("pudel-ca-" + i, caCerts[i]);
+        int i = 0;
+        for (Certificate cert : caCerts) {
+            trustStore.setCertificateEntry("pudel-ca-" + i++, cert);
         }
-
-        final TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        tmf.init(trustStore);
-        final TrustManager[] trustManagers = tmf.getTrustManagers();
-
-        // Key: Load client cert chain + private key for mTLS
-        final Certificate[] clientCerts = readCertificateChain(clientCertPath);
-        final PrivateKey clientKey = readPrivateKey(clientKeyPath);
-        final KeyStore keyStore = KeyStore.getInstance("PKCS12");
-        keyStore.load(null, null);
-
-        // The key entry accepts the full certificate array as the chain
-        keyStore.setKeyEntry("pudel-client-key", clientKey, new char[0], clientCerts);
-
-        final KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        kmf.init(keyStore, new char[0]);
-        final KeyManager[] keyManagers = kmf.getKeyManagers();
-
-        final SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(keyManagers, trustManagers, new SecureRandom());
-        return ctx;
+        return trustStore;
     }
 
-    private static Certificate[] readCertificateChain(String path) throws Exception {
-        try (InputStream in = Files.newInputStream(Paths.get(path))) {
-            CertificateFactory factory = CertificateFactory.getInstance("X.509");
-            return factory.generateCertificates(in).toArray(new Certificate[0]);
+    /**
+     * Opens the PKCS#12 file and validates it holds exactly one usable client
+     * identity: one private key entry with a certificate chain whose leaf is
+     * currently valid.
+     */
+    private static KeyStore loadClientIdentity(Path keystorePath, char[] password) throws Exception {
+        final KeyStore keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
+        try (InputStream in = Files.newInputStream(keystorePath)) {
+            keyStore.load(in, password);
+        } catch (IOException e) {
+            // PKCS12KeyStore reports a bad password as an IOException caused by UnrecoverableKeyException.
+            if (e.getCause() instanceof UnrecoverableKeyException) {
+                throw new IllegalStateException("Cannot open PKCS#12 keystore " + keystorePath
+                        + ": wrong password (" + ENV_KEYSTORE_PASSWORD + ")", e);
+            }
+            throw new IllegalStateException("Cannot read PKCS#12 keystore " + keystorePath + ": " + e.getMessage(), e);
         }
-    }
 
-    private static PrivateKey readPrivateKey(String path) throws Exception {
-        final byte[] raw = Files.readAllBytes(Paths.get(path));
-        final byte[] der = stripPem(raw);
-        final PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(der);
-
-        // Ordered roughly by most common usage to optimize the loop
-        String[] algorithms = {
-                "RSA", "EC", "EdDSA", "RSASSA-PSS", "XDH", "DiffieHellman", "DSA", "HSS/LMS", "ML-DSA", "ML-KEM"
-        };
-
-        for (String alg : algorithms) {
-            try {
-                return KeyFactory.getInstance(alg).generatePrivate(spec);
-            } catch (Exception ignored) {
-                // try the next algorithm
+        final List<String> keyAliases = new ArrayList<>();
+        for (String alias : Collections.list(keyStore.aliases())) {
+            if (keyStore.isKeyEntry(alias)) {
+                keyAliases.add(alias);
             }
         }
+        if (keyAliases.size() != 1) {
+            throw new IllegalStateException("PKCS#12 keystore " + keystorePath
+                    + " must contain exactly one private key entry, found " + keyAliases.size());
+        }
 
-        throw new IllegalArgumentException("Unsupported private key algorithm in " + path
-                + " (tried RSA, EC, EdDSA, RSASSA-PSS, XDH, DiffieHellman, DSA, HSS/LMS, ML-DSA, ML-KEM)");
+        final String alias = keyAliases.getFirst();
+        final Certificate[] chain = keyStore.getCertificateChain(alias);
+        if (chain == null || chain.length == 0 || !(chain[0] instanceof X509Certificate leaf)) {
+            throw new IllegalStateException("PKCS#12 keystore " + keystorePath
+                    + " has no X.509 certificate chain for its private key");
+        }
+        try {
+            leaf.checkValidity();
+        } catch (CertificateException e) {
+            throw new IllegalStateException("Client certificate in " + keystorePath + " is not currently valid (notBefore="
+                    + leaf.getNotBefore().toInstant() + ", notAfter=" + leaf.getNotAfter().toInstant() + ")", e);
+        }
+
+        // Drop any extra (trusted-certificate) entries so the key manager only ever sees the one identity.
+        for (String other : Collections.list(keyStore.aliases())) {
+            if (!other.equals(alias)) {
+                keyStore.deleteEntry(other);
+            }
+        }
+        return keyStore;
     }
 
-    /** Strip optional PEM armour, returning the raw DER bytes. */
-    private static byte[] stripPem(byte[] data) {
-        final String text = new String(data, StandardCharsets.US_ASCII);
-
-        if (!text.contains("-----BEGIN")) {
-            return data; // already DER
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
         }
-
-        final Pattern PEM_PATTERN = Pattern.compile(
-                "-----BEGIN [^-]+-----(?<payload>[^-]+)-----END [^-]+-----",
-                Pattern.DOTALL
-        );
-
-        final Matcher matcher = PEM_PATTERN.matcher(text);
-        if (matcher.find()) {
-            final String base64Payload = matcher.group("payload").replaceAll("\\s+", "");
-            return Base64.getDecoder().decode(base64Payload);
-        }
-
-        throw new IllegalArgumentException("Malformed PEM data: missing or mismatched BEGIN/END delimiters");
+        final String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     // ---- SSLSocketFactory delegation ----

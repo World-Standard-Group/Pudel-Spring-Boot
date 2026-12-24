@@ -17,11 +17,11 @@ spring:
       hibernate:
         format_sql: true
   datasource:
-    # SSL/mTLS is driven entirely by .env: set POSTGRES_SSL_MODE (e.g.
-    # verify-full) and point the CA / client cert / client key at the files
-    # you place in keys/ (same folder used for the JWT keys). Empty values
-    # are harmless: the JDBC driver ignores blank sslcert/sslkey/sslrootcert.
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:pudel}?sslmode=${POSTGRES_SSL_MODE:disable}&sslrootcert=${POSTGRES_SSL_CA_CERT:}&sslcert=${POSTGRES_SSL_CLIENT_CERT:}&sslkey=${POSTGRES_SSL_CLIENT_KEY:}
+    # Default for non-Docker runs. In Docker, scripts/docker-entrypoint.sh
+    # overrides this URL: POSTGRES_SSL=true switches to verify-full mTLS through
+    # PudelPgSSLFactory (PKCS#12 client identity, see keys/README.md).
+    # An empty sslrootcert is harmless: the JDBC driver ignores it.
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:pudel}?sslmode=${POSTGRES_SSL_MODE:disable}&sslrootcert=${POSTGRES_SSL_CA_CERT:}
     username: ${POSTGRES_USER:postgres}
     password: ${POSTGRES_PASS:}
     driver-class-name: org.postgresql.Driver
@@ -81,8 +81,7 @@ pudel:
       enabled: ${POSTGRES_SSL:false}
       mode: ${POSTGRES_SSL_MODE:disable}
       ca-cert-path: ${POSTGRES_SSL_CA_CERT:}
-      client-cert-path: ${POSTGRES_SSL_CLIENT_CERT:}
-      client-key-path: ${POSTGRES_SSL_CLIENT_KEY:}
+      client-keystore-path: ${POSTGRES_SSL_CLIENT_KEYSTORE:}
   plugin:
     directory: ${PUDEL_PLUGIN_DIRECTORY:plugins}
     enable-auto-discovery: ${PUDEL_PLUGIN_ENABLE_AUTO_DISCOVERY:true}
@@ -106,6 +105,13 @@ pudel:
     # Maximum number of active DPoP keys per user (default: 10)
     # Prevents key accumulation from multiple devices/browsers
     max-keys-per-user: ${DPOP_MAX_KEYS_PER_USER:10}
+    # Retention sweep: deletes every dpop_keys row that has reached expires_at.
+    # There is no refresh token, so expiry is the only sound retention boundary;
+    # is_active only records an explicit logout/revocation and is never swept on.
+    cleanup:
+      enabled: ${DPOP_CLEANUP_ENABLED:true}
+      # Daily at 04:00 server time by default. Spring cron expression.
+      cron: ${DPOP_CLEANUP_CRON:0 0 4 * * ?}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost}
     # How long a browser may cache the CORS preflight response, in seconds.
@@ -137,6 +143,7 @@ pudel:
     cookie-name: ${SESSION_NAME:pudel_session}
     cookie-secret: ${SESSION_KEY:}
     cookie-key-path: ${SESSION_KEYFILE:cookie.key}
+    cookie-domain: ${SESSION_DOMAIN:localhost}
 
   # ===========================================
   # Subscription Tiers Configuration

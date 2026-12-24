@@ -2,7 +2,7 @@
 
 **Project**: Pudel Discord Bot  
 **Maintainer**: World Standard Group  
-**Version**: v2.5.0
+**Version**: v2.6.0
 **Last Updated**: October 02, 2026
 
 ---
@@ -13,8 +13,8 @@ Security updates are provided for the following versions:
 
 | Version  | Supported      | Until          |
 |----------|----------------|----------------|
-| 2.5.x    | Active support | 2.6.0 Released |
-| <= 2.4.x | End of Life    | Not supported  |
+| 2.6.x    | Active support | 2.7.0 Released |
+| <= 2.5.x | End of Life    | Not supported  |
 
 We strongly recommend running the latest release at all times.
 

@@ -852,4 +852,4 @@ statistics are available over REST:
 
 ---
 
-*API Version: 2.5.0*
+*API Version: 2.6.0*

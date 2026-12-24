@@ -46,76 +46,25 @@ if grep -q "your_discord_bot_token_here" .env; then
     exit 1
 fi
 
-# Load environment variables (filter out JAVA_OPTS which contains spaces)
-while IFS= read -r line || [ -n "$line" ]; do
-    # Strip Windows carriage return
-    line="${line%$'\r'}"
-    # Skip comments and empty lines
-    [[ "$line" =~ ^#.*$ ]] && continue
-    [[ -z "$line" ]] && continue
-    # Extract key and value
-    key="${line%%=*}"
-    value="${line#*=}"
-    # Skip empty keys
-    [[ -z "$key" ]] && continue
-    # Skip JAVA_OPTS (has spaces that break shell)
-    [[ "$key" == "JAVA_OPTS" ]] && continue
-    # Export the variable (strip quotes if present)
-    value="${value%\"}"
-    value="${value#\"}"
-    export "$key"="$value"
-done < .env
+# Shared .env parsing + database pre-flight (also used by scripts/update.sh).
+source "$(dirname "$0")/lib/pudel-env.sh"
+
+# Load environment variables (JAVA_OPTS skipped: it contains spaces)
+pudel_load_env .env
 
 # ===========================================
 # Determine DB deployment intent from POSTGRES_SSL:
 #   POSTGRES_SSL=false  -> LOCAL:    run the bundled postgres container.
 #   POSTGRES_SSL=true   -> EXTERNAL: connect to a remote Postgres over
-#                          verify-full mTLS; the container is NOT started
-#                          and the client cert/key/CA must exist in keys/.
+#                          verify-full mTLS; the container is NOT started.
+#                          Needs the server CA (PEM) and the client identity
+#                          as a password-protected PKCS#12 in keys/.
+# The same POSTGRES_SSL switch drives scripts/docker-entrypoint.sh, which
+# builds the JDBC URL and hands TLS to PudelPgSSLFactory.
 # ===========================================
-POSTGRES_SSL_LC=$(echo "${POSTGRES_SSL:-false}" | tr '[:upper:]' '[:lower:]')
-if [ "$POSTGRES_SSL_LC" = "true" ]; then
-    DB_MODE="external"
-else
-    DB_MODE="local"
-fi
-
-if [ "$DB_MODE" = "external" ]; then
-    echo -e "\n${BLUE}Database mode: EXTERNAL (verify-full mTLS to ${POSTGRES_HOST:-<POSTGRES_HOST unset>})${NC}"
-
-    # External connections must be verify-full.
-    MODE_LC=$(echo "${POSTGRES_SSL_MODE:-}" | tr '[:upper:]' '[:lower:]')
-    if [ "$MODE_LC" != "verify-full" ]; then
-        echo -e "${RED}Error: external Postgres requires POSTGRES_SSL_MODE=verify-full (got '${POSTGRES_SSL_MODE:-unset}').${NC}"
-        exit 1
-    fi
-    if [ -z "${POSTGRES_HOST}" ] || [ "${POSTGRES_HOST}" = "localhost" ] || [ "${POSTGRES_HOST}" = "postgres" ]; then
-        echo -e "${RED}Error: set POSTGRES_HOST to your external database host (not '${POSTGRES_HOST:-unset}').${NC}"
-        exit 1
-    fi
-
-    # Verify the client mTLS material referenced by .env exists on the host.
-    # Paths are user-defined; map the in-container /app/keys prefix back to keys/.
-    missing=""
-    for var in POSTGRES_SSL_CA_CERT POSTGRES_SSL_CLIENT_CERT POSTGRES_SSL_CLIENT_KEY; do
-        path="${!var}"
-        if [ -z "$path" ]; then
-            missing="${missing} ${var} (unset)"
-            continue
-        fi
-        host_path="${path/#\/app\/keys/keys}"
-        [ -f "$host_path" ] || missing="${missing} ${host_path} (${var})"
-    done
-    if [ -n "$missing" ]; then
-        echo -e "${RED}Error: verify-full requires the client CA/cert/key in keys/:${NC}"
-        for m in $missing; do echo -e "  ${RED}- ${m}${NC}"; done
-        echo -e "${YELLOW}See keys/README.md for how to generate/place them.${NC}"
-        exit 1
-    fi
-    echo -e "${GREEN}External mTLS material present — postgres container will be skipped.${NC}"
-else
-    echo -e "\n${BLUE}Database mode: LOCAL (bundled postgres container, no SSL)${NC}"
-fi
+DB_MODE=$(pudel_db_mode)
+echo
+pudel_db_preflight || exit 1
 
 echo -e "\n${YELLOW}[1/4] Pulling required Docker images...${NC}"
 if [ "$DB_MODE" = "local" ]; then

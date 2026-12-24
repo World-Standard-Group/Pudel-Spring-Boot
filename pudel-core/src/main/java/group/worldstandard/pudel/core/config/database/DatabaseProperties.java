@@ -46,8 +46,8 @@ public class DatabaseProperties {
         private boolean enabled = false;
         private String mode = "disable";
         private String caCertPath;
-        private String clientCertPath;
-        private String clientKeyPath;
+        /** PKCS#12 client identity; its password is read from the environment, never bound here. */
+        private String clientKeystorePath;
 
         public boolean isEnabled() {
             return enabled;
@@ -73,20 +73,12 @@ public class DatabaseProperties {
             this.caCertPath = caCertPath;
         }
 
-        public String getClientCertPath() {
-            return clientCertPath;
+        public String getClientKeystorePath() {
+            return clientKeystorePath;
         }
 
-        public void setClientCertPath(String clientCertPath) {
-            this.clientCertPath = clientCertPath;
-        }
-
-        public String getClientKeyPath() {
-            return clientKeyPath;
-        }
-
-        public void setClientKeyPath(String clientKeyPath) {
-            this.clientKeyPath = clientKeyPath;
+        public void setClientKeystorePath(String clientKeystorePath) {
+            this.clientKeystorePath = clientKeystorePath;
         }
     }
 }

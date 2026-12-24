@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -52,7 +53,7 @@ public class SecurityConfiguration {
      * amount of refreshing clears it. A small value bounds the blast radius of a bad
      * deploy or a misconfigured reverse proxy to minutes rather than an hour.
      */
-    @Value("${pudel.cors.max-age-seconds:600}")
+    @Value("${pudel.cors.max-age-seconds:3600}")
     private long maxAgeSeconds;
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -88,11 +89,6 @@ public class SecurityConfiguration {
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
                                 "/api/bot/**",
-                                "/api/plugins",
-                                "/api/plugins/*",
-                                "/api/plugins/installed",
-                                "/api/plugins/installed/*",
-                                "/api/plugins/enabled",
                                 "/api/admin/challenge",
                                 "/api/admin/public-key",
                                 // WebSocket handshake authenticates the session cookie and strict origin
@@ -103,6 +99,15 @@ public class SecurityConfiguration {
                                 "/swagger-ui/**",
                                 "/swagger-ui.html"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/plugins",
+                                "/api/plugins/installed",
+                                "/api/plugins/installed/*",
+                                "/api/plugins/enabled",
+                                "/api/plugins/market",
+                                "/api/plugins/market/*"
+                        ).permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/plugins/market/*/download").permitAll()
 
                         // Admin check - requires Discord OAuth token
                         .requestMatchers("/api/admin/check").authenticated()
@@ -113,7 +118,6 @@ public class SecurityConfiguration {
 
                         // Deprecated auth endpoints - return 410 GONE but allow access
                         .requestMatchers("/api/admin/auth", "/api/admin/auth/oauth").permitAll()
-
 
                         // Admin endpoints - require authentication
                         .requestMatchers("/api/admin/**").authenticated()

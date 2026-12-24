@@ -66,7 +66,7 @@ Pudel responds when you:
 
 ---
 
-## Understanding Pudel's Brain (v2.3.1)
+## Understanding Pudel's Brain (v2.6.0)
 
 ### Architecture Overview
 

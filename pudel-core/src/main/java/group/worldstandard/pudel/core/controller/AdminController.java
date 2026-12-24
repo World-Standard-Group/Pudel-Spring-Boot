@@ -500,7 +500,7 @@ public class AdminController {
             ResponseCookie sessionCookie = ResponseCookie.from(SwaggerAccessFilter.SWAGGER_SESSION_COOKIE, adminToken)
                     .httpOnly(true)
                     .secure(secure)
-                    .sameSite("Strict")
+                    .sameSite("Lax")
                     .path("/")
                     .maxAge(ADMIN_SESSION_EXPIRY_MS / 1000)
                     .build();

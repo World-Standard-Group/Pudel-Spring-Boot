@@ -1,4 +1,4 @@
-# Pudel Architecture v2.5.0
+# Pudel Architecture v2.6.0
 
 This document describes the complete architecture of Pudel Discord Bot — reflecting the current implementation with Components V2 interactive panels, two-tier plugin control (admin global + guild local), per-guild command sync, and the annotation-based plugin system.
 
@@ -30,7 +30,7 @@ This document describes the complete architecture of Pudel Discord Bot — refle
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│                             PUDEL DISCORD BOT v2.5.0                          │
+│                             PUDEL DISCORD BOT v2.6.0                          │
 ├───────────────────────────────────────────────────────────────────────────────┤
 │                                                                               │
 │  ┌────────────────────┐       ┌─────────────────────┐       ┌──────────────┐  │
@@ -425,7 +425,7 @@ The `/settings` command opens a single ephemeral message with a rich interactive
 
 ---
 
-## Brain Architecture (v2.3.1)
+## Brain Architecture (v2.6.0)
 
 PudelBrain v2 is Ollama completion-focused with async Discord handling, passive context collection, dialogue history tracking, and a dual MCP/Agent tool system.
 

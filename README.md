@@ -140,7 +140,7 @@ SESSION_KEYFILE=cookie.key
 ollama run qwen3:8b
 
 # Start Pudel
-java -jar pudel-core/target/pudel-core-2.4.0.jar
+java -jar pudel-core/target/pudel-core-2.6.0.jar
 ```
 
 ---
@@ -179,7 +179,7 @@ All built-in commands follow the same `@Plugin` annotation pattern as plugins.
 <dependency>
     <groupId>group.worldstandard</groupId>
     <artifactId>pudel-api</artifactId>
-    <version>2.4.0</version>
+    <version>2.6.0</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -281,7 +281,7 @@ public class MyPlugin {
 }
 ```
 
-### Plugin Database Auto-Migration (NEW in v2.4.0)
+### Plugin Database Auto-Migration (NEW in v2.6.0)
 
 Plugins no longer need manual schema definitions or migrations. Define your data model with `@Entity` and `@Column` annotations, and call `db.autoMigrate()`:
 
@@ -395,7 +395,7 @@ Are **NOT considered derivative works** of Pudel. This allows proprietary and co
 
 ## Status
 
-**Version**: 2.5.0 (Stable)
+**Version**: 2.6.0 (Stable)
 
 **Note**: Only changes or bug fixes originating from the API qualify for a semantic version update.
 

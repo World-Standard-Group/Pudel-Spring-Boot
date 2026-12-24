@@ -294,4 +294,4 @@ public interface AgentToolContext {
 5. **Respect Context**: Use `guildOnly`/`dmOnly` for context-specific tools
 6. **Use Permissions**: Set `permission` for destructive or privileged tools
 
-*Last updated: 2026-03-02 for Pudel v2.2.0*
+*Last updated: 2026-12-24 for Pudel v2.6.0*

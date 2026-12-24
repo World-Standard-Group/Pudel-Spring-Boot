@@ -89,7 +89,7 @@ The keys will be automatically mounted into the container at `/app/keys/`.
 | `pv.key` / `pb.key` | Ed25519 JWT signing pair (required) |
 | `owner_pb.key` | Owner's **RSA** public key for the initial admin whitelist entry (`PUDEL_ADMIN_OWNER_PUBLIC_KEY_PATH`). Each admin's own keypair is RSA and their public key is stored in the `admin_whitelist` table |
 | `cookie.key` | AES-256 key for the encrypted session cookie, generated on first start unless `SESSION_KEY` is set |
-| `ca.crt`, `client.crt`, `client.pk8` | PostgreSQL mTLS material (external DB only, see below) |
+| `ca.crt`, `client.p12` | PostgreSQL mTLS material (external DB only, see below) |
 
 Note the asymmetry: **Pudel** signs with Ed25519, while **admins** sign the login
 challenge with `SHA256withRSA`. Generate the two key types accordingly.
@@ -109,18 +109,58 @@ challenge with `SHA256withRSA`. Generate the two key types accordingly.
 
 ## Required files in `keys/` (EXTERNAL mode only)
 
-- `ca.crt` — CA that signed the **remote server's** certificate (JDBC `sslrootcert`)
-- `client.crt` — your client certificate (JDBC `sslcert`)
-- `client.pk8` — your client private key in **PKCS#8** format (JDBC `sslkey`)
+- `ca.crt` — PEM CA (bundle) that signed the **remote server's** certificate.
+  This is the only trust anchor for the server; the JVM trust store is not used.
+- `client.p12` — your client identity as a **password-protected PKCS#12**:
+  exactly one private key (RSA, EC or Ed25519) plus its certificate chain.
 
 There are **no `server.crt` / `server.key`** here — the TLS server certificate
 lives on your external database, not in this project.
 
-## Permissions
+Build the PKCS#12 from your client certificate and key (openssl prompts for the
+export password; any `-name` works):
 
 ```bash
-chmod 600 keys/client.pk8
-chmod 644 keys/ca.crt keys/client.crt
+openssl pkcs12 -export -name pudel -in client.crt -inkey client.key -out keys/client.p12
+# include intermediates the server needs to build the chain:  -certfile intermediate.crt
+```
+
+Migrating from the old `client.crt` + `client.pk8` pair (`pkcs12 -export` cannot
+read a DER key, so convert it first):
+
+```bash
+openssl pkey -inform DER -in keys/client.pk8 -out keys/client.key
+openssl pkcs12 -export -name pudel -in keys/client.crt -inkey keys/client.key -out keys/client.p12
+rm keys/client.key keys/client.pk8
+```
+
+Then delete `POSTGRES_SSL_CLIENT_CERT` / `POSTGRES_SSL_CLIENT_KEY` from `.env`
+(`scripts/start.sh` and `scripts/update.sh` refuse to deploy while they are still set).
+
+**Order matters on the first update that brings this change.** The deployed
+`update.sh` predates its own pre-flight (bash runs the copy it started with), so
+it would rebuild and replace the container without checking `.env`, and the new
+container would then stop at its entrypoint check. Migrate `keys/` and `.env`
+first, or pull and run the new script explicitly:
+
+```bash
+git pull origin main && ./scripts/update.sh --force
+```
+
+Later updates re-run the freshly pulled `update.sh`, validate before rebuilding
+and wait for the container to report healthy.
+
+## Permissions
+
+The container runs as the `pudel` user, which must be able to read both files
+(the entrypoint checks this and stops with a clear error otherwise). The
+PKCS#12 is encrypted, so world-readable is tolerable; to tighten it, give it to
+the container user:
+
+```bash
+docker compose run --rm --no-deps --entrypoint id pudel pudel   # prints the uid/gid
+sudo chown <uid>:<gid> keys/client.p12 && chmod 600 keys/client.p12
+chmod 644 keys/ca.crt
 ```
 
 ## Enable via `.env`
@@ -132,10 +172,21 @@ POSTGRES_HOST=db.example.com           # your external host (not localhost/postg
 POSTGRES_PORT=5432
 # Paths as seen inside the container (./keys is mounted at /app/keys):
 POSTGRES_SSL_CA_CERT=/app/keys/ca.crt
-POSTGRES_SSL_CLIENT_CERT=/app/keys/client.crt
-POSTGRES_SSL_CLIENT_KEY=/app/keys/client.pk8
+POSTGRES_SSL_CLIENT_KEYSTORE=/app/keys/client.p12
+POSTGRES_SSL_CLIENT_KEYSTORE_PASSWORD=<the export password>   # alphanumeric; compose expands '$'
 ```
 
-For a local (non-Docker) run, use relative paths instead (e.g. `keys/ca.crt`).
+The chain: `start.sh` (first install) and `update.sh` (updates) share
+`scripts/lib/pudel-env.sh`, which validates the files, opens the PKCS#12 with the
+password and checks the client certificate is not expired (needs `openssl` on the
+host) before any container is replaced;
+`docker-entrypoint.sh` re-checks and builds
+`sslmode=verify-full&sslfactory=…PudelPgSSLFactory&channelBinding=require`,
+passing the two paths as `-Dpudel.ssl.ca` / `-Dpudel.ssl.keystore`. The password
+stays in the environment only — never in the JDBC URL or on the command line.
+
+The external server must authenticate the role with `scram-sha-256` over
+`hostssl` (channel binding needs SCRAM; `cert`-only auth is refused by the client).
+
 Set `POSTGRES_SSL=false` for the bundled local database (no certs required).
 

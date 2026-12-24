@@ -212,7 +212,10 @@ public class DPoPKeyManager {
                 throw new IllegalStateException("Stored DPoP JWK did not reconstruct a private key: " + keyId);
             }
 
-            dpopKeyRepository.updateLastUsed(keyId, Instant.now());
+            Instant now = Instant.now();
+            if (dpopKey.getLastUsedAt() == null || dpopKey.getLastUsedAt().isBefore(now.minusSeconds(60))) {
+                dpopKeyRepository.updateLastUsed(keyId, now);
+            }
 
             Map<String, Object> headers = new java.util.LinkedHashMap<>();
             headers.put("typ", "dpop+jwt");

@@ -73,21 +73,24 @@ public class SessionCookieService {
 
     private final ObjectMapper objectMapper;
     private final String cookieName;
+    private final String cookieDomain;
     private final SecretKeySpec encryptionKey;
     private final long maxAgeSeconds;
     private final SecureRandom random = new SecureRandom();
 
     public SessionCookieService(ObjectMapper objectMapper,
                                 @Value("${pudel.session.cookie-name:pudel_session}") String cookieName,
+                                @Value("${pudel.session.cookie-domain:}") String cookieDomain,
                                 @Value("${pudel.session.cookie-secret:}") String configuredSecret,
                                 @Value("${pudel.session.cookie-key-path:}") String keyPath,
                                 @Value("${pudel.jwt.expiration:604800000}") long jwtExpirationMillis) {
         this.objectMapper = objectMapper;
         this.cookieName = cookieName;
+        this.cookieDomain = (cookieDomain == null || cookieDomain.isBlank()) ? null : cookieDomain.trim();
         this.maxAgeSeconds = Math.max(60L, jwtExpirationMillis / 1000L);
         this.encryptionKey = new SecretKeySpec(loadOrCreateKey(configuredSecret, keyPath), "AES");
-        log.info("Initialized encrypted session cookie service (cookie={}, maxAgeSeconds={})",
-                cookieName, maxAgeSeconds);
+        log.info("Initialized encrypted session cookie service (cookie={}, domain={}, maxAgeSeconds={})",
+                cookieName, this.cookieDomain != null ? this.cookieDomain : "(host-only)", maxAgeSeconds);
     }
 
     private byte[] loadOrCreateKey(String configuredSecret, String keyPath) {
@@ -196,32 +199,41 @@ public class SessionCookieService {
         }
         for (Cookie cookie : cookies) {
             if (cookieName.equals(cookie.getName()) && cookie.getValue() != null && !cookie.getValue().isBlank()) {
-                return Optional.of(decrypt(cookie.getValue()));
+                try {
+                    return Optional.of(decrypt(cookie.getValue()));
+                } catch (InvalidSessionCookieException e) {
+                    log.debug("Ignoring invalid or expired session cookie: {}", e.getMessage());
+                    return Optional.empty();
+                }
             }
         }
         return Optional.empty();
     }
 
     public void writeCookie(HttpServletResponse response, String keyId, Instant expiresAt) {
-        ResponseCookie cookie = ResponseCookie.from(cookieName, encrypt(keyId, expiresAt))
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(cookieName, encrypt(keyId, expiresAt))
                 .httpOnly(true)
                 .secure(true)
-                .sameSite("Strict")
+                .sameSite("Lax")
                 .path("/")
-                .maxAge(maxAgeSeconds)
-                .build();
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+                .maxAge(maxAgeSeconds);
+        if (cookieDomain != null) {
+            builder.domain(cookieDomain);
+        }
+        response.addHeader(HttpHeaders.SET_COOKIE, builder.build().toString());
     }
 
     public void clearCookie(HttpServletResponse response) {
-        ResponseCookie cookie = ResponseCookie.from(cookieName, "")
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(cookieName, "")
                 .httpOnly(true)
                 .secure(true)
-                .sameSite("Strict")
+                .sameSite("Lax")
                 .path("/")
-                .maxAge(0)
-                .build();
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+                .maxAge(0);
+        if (cookieDomain != null) {
+            builder.domain(cookieDomain);
+        }
+        response.addHeader(HttpHeaders.SET_COOKIE, builder.build().toString());
     }
 
     public long getMaxAgeSeconds() {

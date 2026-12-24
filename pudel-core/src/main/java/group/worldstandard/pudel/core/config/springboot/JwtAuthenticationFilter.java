@@ -93,6 +93,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
+        String method = request.getMethod();
 
         return path.startsWith("/api/session/")
                 || path.startsWith("/api/auth/discord/")
@@ -101,11 +102,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 || path.startsWith("/api/bot/")
                 || path.startsWith("/ws/admin/")
                 || path.equals("/api/admin/logs/stream")
-                || (path.equals("/api/plugins") && "GET".equals(request.getMethod()))
-                || (path.equals("/api/plugins/installed") && "GET".equals(request.getMethod()))
-                || (path.matches("/api/plugins/installed/[^/]+") && "GET".equals(request.getMethod()))
-                || (path.equals("/api/plugins/enabled") && "GET".equals(request.getMethod()))
-                || (path.matches("/api/plugins/[^/]+") && "GET".equals(request.getMethod()))
+                || path.startsWith("/swagger-ui")
+                || path.startsWith("/v3/api-docs")
+                || (path.equals("/api/plugins") && "GET".equals(method))
+                || (path.equals("/api/plugins/installed") && "GET".equals(method))
+                || (path.matches("/api/plugins/installed/[^/]+") && "GET".equals(method))
+                || (path.equals("/api/plugins/enabled") && "GET".equals(method))
+                || (path.equals("/api/plugins/market") && "GET".equals(method))
+                || (path.matches("/api/plugins/market/[^/]+") && "GET".equals(method))
+                || (path.matches("/api/plugins/market/[^/]+/download") && "POST".equals(method))
                 || path.startsWith("/api/dpop/");
     }
 }

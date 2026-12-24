@@ -2,7 +2,7 @@
 
 Welcome to the official Pudel documentation! Pudel is an AI-powered Discord bot framework with an annotation-based plugin system.
 
-**Current Version: 2.4.0**
+**Current Version: 2.6.0**
 
 ---
 
@@ -164,11 +164,11 @@ cp .env.example .env
 # Edit .env with your Discord token
 
 # Run
-java -jar pudel-core/target/pudel-core-2.4.0.jar
+java -jar pudel-core/target/pudel-core-2.6.0.jar
 ```
 
 See [Getting Started](./getting-started) for detailed setup.
 
 ---
 
-*Last updated: 2026-07-24 for Pudel v2.4.0*
+*Last updated: 2026-07-24 for Pudel v2.6.0*
