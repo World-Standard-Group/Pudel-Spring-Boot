@@ -1,6 +1,6 @@
 # Cheat Sheet
 
-Quick reference for Pudel v2.3.1
+Quick reference for Pudel v2.6.0
 
 ---
 
@@ -196,7 +196,7 @@ JWT_PUBLIC_KEY_PATH=./keys/pb.key
 <dependency>
     <groupId>group.worldstandard</groupId>
     <artifactId>pudel-api</artifactId>
-    <version>2.3.1</version>
+    <version>2.6.0</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -216,4 +216,4 @@ JWT_PUBLIC_KEY_PATH=./keys/pb.key
 
 ---
 
-*Pudel v2.3.1 — Annotation-Based Plugin System*
+*Pudel v2.6.0 — Annotation-Based Plugin System*

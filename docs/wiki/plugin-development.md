@@ -44,7 +44,7 @@ Pudel plugins use a **Spring Boot-like annotation system** where the core handle
         <dependency>
             <groupId>group.worldstandard</groupId>
             <artifactId>pudel-api</artifactId>
-            <version>2.3.1</version>
+            <version>2.6.0</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>
